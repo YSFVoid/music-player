@@ -148,60 +148,131 @@ export async function searchYouTube(query: string): Promise<YouTubeSearchResult[
   return [];
 }
 
+const PLAYER_CLIENTS = [
+  {
+    name: 'ANDROID_VR',
+    userAgent:
+      'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    context: {
+      client: {
+        clientName: 'ANDROID_VR',
+        clientVersion: '1.60.19',
+        androidSdkVersion: 32,
+        osName: 'Android',
+        osVersion: '12L',
+      },
+    },
+  },
+  {
+    name: 'IOS',
+    userAgent:
+      'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    context: {
+      client: {
+        clientName: 'IOS',
+        clientVersion: '20.10.4',
+        deviceMake: 'Apple',
+        deviceModel: 'iPhone16,2',
+        osName: 'iPhone',
+        osVersion: '18.3.2.22D82',
+      },
+    },
+  },
+  {
+    name: 'ANDROID',
+    userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
+    context: {
+      client: {
+        clientName: 'ANDROID',
+        clientVersion: '20.10.38',
+        androidSdkVersion: 30,
+      },
+    },
+  },
+] as const;
+
 /**
- * Gets the direct downloadable MP3 audio stream URL for a YouTube video
+ * Gets the direct audio stream URL for a YouTube video using Innertube player clients
+ * (audio/mp4 .m4a, natively supported by iOS AVPlayer / expo-audio) with Invidious fallback.
  */
 export async function getAudioStreamUrl(
   videoId: string,
   onProgress?: (progress: number) => void
 ): Promise<string | null> {
-  try {
-    const initRes = await fetch(
-      `https://loader.to/ajax/download.php?format=mp3&url=https://www.youtube.com/watch?v=${videoId}`,
-      { headers: { Accept: 'application/json' } }
-    );
+  onProgress?.(0.15);
 
-    if (initRes.ok) {
-      const initData = await initRes.json();
-      if (initData.download_url && initData.download_url.startsWith('http')) {
-        return initData.download_url;
+  // 1. Direct YouTube Innertube player extraction (fastest, no 3rd party API key)
+  for (const client of PLAYER_CLIENTS) {
+    try {
+      const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': client.userAgent,
+        },
+        body: JSON.stringify({
+          videoId,
+          context: client.context,
+        }),
+      });
+
+      if (!res.ok) continue;
+      const data = await res.json();
+      const formats: any[] = data?.streamingData?.adaptiveFormats || [];
+
+      // Prefer audio/mp4 (AAC .m4a) with highest bitrate for iOS native playback
+      const mp4Audio = formats
+        .filter((f) => f.mimeType && f.mimeType.includes('audio/mp4') && f.url)
+        .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+
+      if (mp4Audio.length > 0) {
+        onProgress?.(0.45);
+        return mp4Audio[0].url;
       }
 
-      const progressUrl = initData.progress_url;
-      if (progressUrl) {
-        // Poll for completion (up to 40 attempts * 1000ms = 40 seconds, accommodates long songs)
-        for (let i = 0; i < 40; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-          try {
-            const progRes = await fetch(progressUrl);
-            if (progRes.ok) {
-              const progData = await progRes.json();
-              if (progData.progress) {
-                const ratio = Math.min(progData.progress / 1000, 0.95);
-                onProgress?.(ratio);
-              }
-              if (progData.download_url && progData.download_url.startsWith('http')) {
-                onProgress?.(1.0);
-                return progData.download_url;
-              }
-              if (progData.success === 1 && progData.download_url) {
-                onProgress?.(1.0);
-                return progData.download_url;
-              }
-            }
-          } catch {}
-        }
+      // Secondary fallback: muxed format with audio+video mp4
+      const muxed = (data?.streamingData?.formats || []).filter(
+        (f: any) => f.mimeType && f.mimeType.includes('video/mp4') && f.url
+      );
+      if (muxed.length > 0) {
+        onProgress?.(0.45);
+        return muxed[0].url;
       }
+    } catch (error) {
+      console.warn(`Innertube ${client.name} failed:`, error);
     }
-  } catch (error) {
-    console.error('Error resolving audio stream:', error);
+  }
+
+  // 2. Fallback: Invidious public instances
+  const invidiousInstances = [
+    'https://inv.nadeko.net',
+    'https://invidious.nerdvpn.de',
+    'https://iv.ggtyler.dev',
+  ];
+
+  for (const host of invidiousInstances) {
+    try {
+      const res = await fetch(`${host}/api/v1/videos/${videoId}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const adaptive: any[] = data?.adaptiveFormats || [];
+      const mp4Audio = adaptive
+        .filter((f) => f.type && f.type.includes('audio/mp4') && f.url)
+        .sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0));
+      if (mp4Audio.length > 0) {
+        onProgress?.(0.45);
+        return mp4Audio[0].url;
+      }
+    } catch {}
   }
 
   return null;
 }
 
 /**
- * Downloads a YouTube video as an MP3 audio file and saves it locally for 100% offline playback
+ * Downloads a YouTube video audio stream (.m4a) and saves it locally for 100% offline playback
  */
 export async function downloadYouTubeAudio(
   videoId: string,
@@ -211,14 +282,17 @@ export async function downloadYouTubeAudio(
   try {
     const downloadUrl = await getAudioStreamUrl(videoId, onProgress);
     if (!downloadUrl) {
-      throw new Error("Impossible d'extraire le flux audio pour cette vidéo");
+      throw new Error('Could not resolve audio stream for this video');
     }
 
-    const cleanTitle = metadata.title.replace(/[^a-zA-Z0-9 ._-]/g, '').substring(0, 60);
+    const cleanTitle =
+      metadata.title.replace(/[^a-zA-Z0-9 ._-]/g, '').trim().substring(0, 60) || videoId;
 
-    // Download audio file to sandboxed document storage
-    const audioUri = await saveAudioFile(downloadUrl, `${cleanTitle}.mp3`, onProgress);
+    onProgress?.(0.6);
+    // Download audio file to sandboxed document storage (.m4a AAC)
+    const audioUri = await saveAudioFile(downloadUrl, `${cleanTitle}.m4a`, onProgress);
 
+    onProgress?.(0.85);
     // Download high-resolution cover artwork
     let artworkUri: string | undefined;
     const thumbUrl = metadata.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
@@ -226,6 +300,7 @@ export async function downloadYouTubeAudio(
       artworkUri = await saveArtworkFile(thumbUrl, cleanTitle);
     }
 
+    onProgress?.(1.0);
     const track: Track = {
       id: `yt_${videoId}_${Date.now()}`,
       title: metadata.title,
