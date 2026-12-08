@@ -19,7 +19,7 @@ const formatDuration = (seconds?: number) => {
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 };
 
-export const TrackItem: React.FC<TrackItemProps> = ({
+export const TrackItem: React.FC<TrackItemProps> = React.memo(({
   track,
   isPlaying = false,
   onPress,
@@ -68,7 +68,7 @@ export const TrackItem: React.FC<TrackItemProps> = ({
       </View>
     </TouchableOpacity>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

@@ -1,9 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Track, Playlist, ListeningStats } from '../types/music';
+import { deleteLocalFile } from './fileManager';
 
 const TRACKS_KEY = '@tracks';
 const PLAYLISTS_KEY = '@playlists';
 const STATS_KEY = '@listening_stats';
+const SEEDED_KEY = '@has_seeded_demo';
 
 // ──────────────────────────── TRACKS ────────────────────────────
 
@@ -50,18 +52,17 @@ export async function getAllTracks(): Promise<Track[]> {
   try {
     const data = await AsyncStorage.getItem(TRACKS_KEY);
     if (!data) {
-      // Seed initial demo tracks so the user can test the app immediately
+      const hasSeeded = await AsyncStorage.getItem(SEEDED_KEY);
+      if (hasSeeded) return [];
+      // Seed initial demo tracks once so the user can test the app immediately
       await AsyncStorage.setItem(TRACKS_KEY, JSON.stringify(DEMO_TRACKS));
+      await AsyncStorage.setItem(SEEDED_KEY, '1');
       return DEMO_TRACKS;
     }
     const parsed: Track[] = JSON.parse(data);
-    if (!parsed || parsed.length === 0) return DEMO_TRACKS;
-    return parsed.map((t) => ({
-      ...t,
-      duration: t.duration && t.duration > 0 ? t.duration : 195,
-    }));
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return DEMO_TRACKS;
+    return [];
   }
 }
 
@@ -91,8 +92,15 @@ export async function saveTracks(newTracks: Track[]): Promise<void> {
 
 export async function deleteTrack(trackId: string): Promise<void> {
   const tracks = await getAllTracks();
+  const target = tracks.find((t) => t.id === trackId);
   const filtered = tracks.filter((t) => t.id !== trackId);
   await AsyncStorage.setItem(TRACKS_KEY, JSON.stringify(filtered));
+
+  // Delete local audio & artwork files from sandboxed storage
+  if (target && target.source !== 'bundled') {
+    await deleteLocalFile(target.uri);
+    await deleteLocalFile(target.artworkUri || target.artwork);
+  }
 
   // Also remove from all playlists
   const playlists = await getAllPlaylists();

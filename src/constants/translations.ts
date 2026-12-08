@@ -54,6 +54,28 @@ export const TRANSLATIONS = {
     searchPlaceholder: 'Search or paste YouTube link...',
     downloadSelected: 'Download {count} selected',
     tracksDownloaded: 'tracks downloaded!',
+    searchEmpty: 'Search for a song or paste a YouTube link',
+    inLibrary: 'In Library',
+
+    // Player & Queue
+    upNext: 'Up Next',
+    clearQueue: 'Clear',
+    sleepTimer: 'Sleep Timer',
+    sleepOff: 'Off',
+    endOfTrack: 'End of Track',
+    lyrics: 'Lyrics',
+    noLyricsFound: 'No synced lyrics found for this track',
+    playbackSpeed: 'Speed',
+
+    // Library Sort
+    sortRecent: 'Recent',
+    sortTitle: 'Title',
+    sortArtist: 'Artist',
+    sortPlays: 'Most Played',
+
+    // Storage
+    storageSection: 'Storage',
+    cleanOrphans: 'Clean Unused Files',
 
     // Settings Screen
     settingsTitle: 'Settings',
@@ -125,6 +147,28 @@ export const TRANSLATIONS = {
     searchPlaceholder: 'Rechercher ou coller un lien YouTube...',
     downloadSelected: 'Télécharger {count} sélectionnés',
     tracksDownloaded: 'morceaux téléchargés !',
+    searchEmpty: 'Recherchez un morceau ou collez un lien YouTube',
+    inLibrary: 'Dans la biblio',
+
+    // Player & Queue
+    upNext: 'À suivre',
+    clearQueue: 'Vider',
+    sleepTimer: 'Minuteur',
+    sleepOff: 'Désactivé',
+    endOfTrack: 'Fin du morceau',
+    lyrics: 'Paroles',
+    noLyricsFound: 'Aucune parole synchronisée trouvée',
+    playbackSpeed: 'Vitesse',
+
+    // Library Sort
+    sortRecent: 'Récents',
+    sortTitle: 'Titre',
+    sortArtist: 'Artiste',
+    sortPlays: 'Plus écoutés',
+
+    // Storage
+    storageSection: 'Stockage',
+    cleanOrphans: 'Nettoyer fichiers inutilisés',
 
     // Settings Screen
     settingsTitle: 'Paramètres',
@@ -196,6 +240,28 @@ export const TRANSLATIONS = {
     searchPlaceholder: 'ابحث أو الصق رابط يوتيوب...',
     downloadSelected: 'تحميل {count} محددة',
     tracksDownloaded: 'تم تحميل الأغاني بنجاح!',
+    searchEmpty: 'ابحث عن أغنية أو الصق رابط يوتيوب',
+    inLibrary: 'في المكتبة',
+
+    // Player & Queue
+    upNext: 'التالي',
+    clearQueue: 'مسح',
+    sleepTimer: 'مؤقت النوم',
+    sleepOff: 'إيقاف',
+    endOfTrack: 'نهاية الأغنية',
+    lyrics: 'الكلمات',
+    noLyricsFound: 'لم يتم العثور على كلمات متزامنة',
+    playbackSpeed: 'السرعة',
+
+    // Library Sort
+    sortRecent: 'الأحدث',
+    sortTitle: 'العنوان',
+    sortArtist: 'الفنان',
+    sortPlays: 'الأكثر تشغيلاً',
+
+    // Storage
+    storageSection: 'التخزين',
+    cleanOrphans: 'تنظيف الملفات غير المستخدمة',
 
     // Settings Screen
     settingsTitle: 'الإعدادات',

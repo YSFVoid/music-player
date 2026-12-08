@@ -14,17 +14,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 
-import {
-  getRecentTracks,
-  getFavorites,
-  getAllPlaylists,
-  getAllTracks,
-  getListeningStats,
-  getTopTracks,
-} from '../services/storageService';
 import { importAudioFiles } from '../services/importService';
 import { useAudio } from '../context/AudioContext';
-import { Track, Playlist, ListeningStats } from '../types/music';
+import { useLibrary } from '../context/LibraryContext';
+import { Track, Playlist } from '../types/music';
 import { THEME } from '../constants/theme';
 import { getGreeting, formatListeningTime } from '../utils/helpers';
 import { PlaylistCard } from '../components/PlaylistCard';
@@ -37,57 +30,30 @@ interface HomeScreenProps {
 
 export const HomeScreen = ({ onNavigateToSearch }: HomeScreenProps) => {
   const { playTrack } = useAudio();
+  const {
+    tracks: allTracks,
+    playlists,
+    stats,
+    recentTracks,
+    favorites,
+    topTrackName,
+    refreshLibrary,
+  } = useLibrary();
   const { settings, gradientColors, t, openSettings } = useSettings();
 
-  const [stats, setStats] = useState<ListeningStats | null>(null);
-  const [topTrackName, setTopTrackName] = useState<string | null>(null);
-  const [recentTracks, setRecentTracks] = useState<Track[]>([]);
-  const [favorites, setFavorites] = useState<Track[]>([]);
-  const [playlists, setPlaylists] = useState<Playlist[]>([]);
-  const [allTracks, setAllTracks] = useState<Track[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
   // Playlist detail state
-  const [activePlaylist, setActivePlaylist] = useState<Playlist | null>(null);
+  const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [playlistDetailVisible, setPlaylistDetailVisible] = useState(false);
 
-  const loadData = useCallback(async () => {
-    try {
-      const [_stats, _topTracks, _recentTracks, _favorites, _playlists, _allTracks] =
-        await Promise.all([
-          getListeningStats(),
-          getTopTracks(1),
-          getRecentTracks(),
-          getFavorites(),
-          getAllPlaylists(),
-          getAllTracks(),
-        ]);
-
-      setStats(_stats);
-      setRecentTracks(_recentTracks);
-      setFavorites(_favorites);
-      setPlaylists(_playlists);
-      setAllTracks(_allTracks);
-
-      // Resolve top track name
-      if (_topTracks.length > 0) {
-        const topTrack = _allTracks.find((t) => t.id === _topTracks[0].trackId);
-        setTopTrackName(topTrack?.title || null);
-      } else {
-        setTopTrackName(null);
-      }
-    } catch (error) {
-      console.error('Error loading home screen data:', error);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  const activePlaylist = activePlaylistId
+    ? playlists.find((p) => p.id === activePlaylistId) || null
+    : null;
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadData();
+    await refreshLibrary();
     setRefreshing(false);
   };
 
@@ -95,7 +61,7 @@ export const HomeScreen = ({ onNavigateToSearch }: HomeScreenProps) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     const added = await importAudioFiles();
     if (added && added.length > 0) {
-      loadData();
+      await refreshLibrary();
     }
   };
 
@@ -237,7 +203,7 @@ export const HomeScreen = ({ onNavigateToSearch }: HomeScreenProps) => {
                     tracks={allTracks.filter((t) => item.trackIds.includes(t.id))}
                     onPress={() => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      setActivePlaylist(item);
+                      setActivePlaylistId(item.id);
                       setPlaylistDetailVisible(true);
                     }}
                   />
@@ -292,25 +258,18 @@ export const HomeScreen = ({ onNavigateToSearch }: HomeScreenProps) => {
       </ScrollView>
 
       {/* Playlist Detail Modal */}
-      <PlaylistDetailModal
-        visible={playlistDetailVisible}
-        playlist={activePlaylist}
-        allTracks={allTracks}
-        onClose={() => {
-          setPlaylistDetailVisible(false);
-          setActivePlaylist(null);
-        }}
-        onPlaylistUpdated={async () => {
-          await loadData();
-          if (activePlaylist) {
-            const updatedPlaylists = await getAllPlaylists();
-            const refreshed = updatedPlaylists.find(p => p.id === activePlaylist.id);
-            if (refreshed) {
-              setActivePlaylist(refreshed);
-            }
-          }
-        }}
-      />
+      {playlistDetailVisible && (
+        <PlaylistDetailModal
+          visible={playlistDetailVisible}
+          playlist={activePlaylist}
+          allTracks={allTracks}
+          onClose={() => {
+            setPlaylistDetailVisible(false);
+            setActivePlaylistId(null);
+          }}
+          onPlaylistUpdated={refreshLibrary}
+        />
+      )}
     </SafeAreaView>
   );
 };

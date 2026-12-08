@@ -17,8 +17,10 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Haptics from 'expo-haptics';
 import { THEME, GRADIENT_PRESETS } from '../constants/theme';
 import { useSettings } from '../context/SettingsContext';
+import { useLibrary } from '../context/LibraryContext';
 import { Language } from '../constants/translations';
 import { AppThemeScreen } from './AppThemeScreen';
+import { savePickedArtwork, getStorageUsage, cleanupOrphanFiles } from '../services/fileManager';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -43,16 +45,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
   const [currentScreen, setCurrentScreen] = useState<'main' | 'theme'>('main');
   const [nameInput, setNameInput] = useState(settings.name);
   const [isSavingName, setIsSavingName] = useState(false);
+  const { tracks } = useLibrary();
+  const [storageInfo, setStorageInfo] = useState<{ audioBytes: number; artworkBytes: number; fileCount: number } | null>(null);
 
   useEffect(() => {
     setNameInput(settings.name);
   }, [settings.name]);
 
   useEffect(() => {
-    if (!visible) {
+    if (visible) {
+      getStorageUsage().then(setStorageInfo).catch(() => {});
+    } else {
       setCurrentScreen('main');
     }
   }, [visible]);
+
+  const handleCleanOrphans = async () => {
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const refs = new Set<string>();
+    for (const tr of tracks) {
+      if (tr.uri) refs.add(tr.uri);
+      if (tr.artworkUri) refs.add(tr.artworkUri);
+      if (tr.artwork) refs.add(tr.artwork);
+    }
+    if (settings.pfpUri) refs.add(settings.pfpUri);
+    const removed = await cleanupOrphanFiles(refs);
+    const updated = await getStorageUsage();
+    setStorageInfo(updated);
+    Alert.alert('Storage', removed > 0 ? `Cleaned ${removed} unused file(s).` : 'Storage is already clean.');
+  };
 
   const handlePickImage = async () => {
     try {
@@ -65,7 +86,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
       });
 
       if (!result.canceled && result.assets && result.assets[0]) {
-        await updatePfp(result.assets[0].uri);
+        const persisted = await savePickedArtwork(result.assets[0].uri, 'profile');
+        await updatePfp(persisted);
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
     } catch (e) {
@@ -301,6 +323,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
                     );
                   })}
                 </View>
+              </View>
+            </View>
+
+            {/* STORAGE SECTION */}
+            <View style={styles.section}>
+              <Text style={styles.sectionHeader}>{t('storageSection')}</Text>
+              <View style={styles.card}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                  <Text style={{ color: THEME.colors.textSecondary, fontSize: 13 }}>
+                    {storageInfo
+                      ? `${((storageInfo.audioBytes + storageInfo.artworkBytes) / (1024 * 1024)).toFixed(1)} MB (${storageInfo.fileCount} files)`
+                      : '...'}
+                  </Text>
+                  <Text style={{ color: THEME.colors.textTertiary, fontSize: 12 }}>
+                    {tracks.length} {t('tracksCount')}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={handleCleanOrphans}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    paddingVertical: 10,
+                    borderRadius: 12,
+                    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                    borderWidth: 1,
+                    borderColor: 'rgba(255, 255, 255, 0.14)',
+                    gap: 8,
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <Ionicons name="sparkles-outline" size={16} color="#FFFFFF" />
+                  <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>
+                    {t('cleanOrphans')}
+                  </Text>
+                </TouchableOpacity>
               </View>
             </View>
 

@@ -13,9 +13,10 @@ interface Props {
   onToggleSelect?: () => void;
   isDownloading?: boolean;
   downloadProgress?: number;
+  isInLibrary?: boolean;
 }
 
-export const SearchResultItem: React.FC<Props> = ({
+export const SearchResultItem: React.FC<Props> = React.memo(({
   item,
   onPreview,
   onDownload,
@@ -24,6 +25,7 @@ export const SearchResultItem: React.FC<Props> = ({
   onToggleSelect,
   isDownloading = false,
   downloadProgress = 0,
+  isInLibrary = false,
 }) => {
   return (
     <TouchableOpacity
@@ -70,6 +72,8 @@ export const SearchResultItem: React.FC<Props> = ({
                 <Ionicons name="cloud-download" size={24} color="#FFFFFF" />
                 <Text style={styles.progressText}>{Math.round(downloadProgress * 100)}%</Text>
               </View>
+            ) : isInLibrary ? (
+              <Ionicons name="checkmark-circle" size={26} color="#4ADE80" />
             ) : (
               <Ionicons name="cloud-download-outline" size={26} color="#FFFFFF" />
             )}
@@ -82,7 +86,7 @@ export const SearchResultItem: React.FC<Props> = ({
       )}
     </TouchableOpacity>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

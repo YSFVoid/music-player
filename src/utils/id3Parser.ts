@@ -191,13 +191,18 @@ function decodeText(data: Uint8Array): string {
 
   if (encoding === 1 || encoding === 2) {
     let str = '';
-    const start =
-      (content[0] === 0xff && content[1] === 0xfe) ||
-      (content[0] === 0xfe && content[1] === 0xff)
-        ? 2
-        : 0;
+    const isBigEndian =
+      (content.length >= 2 && content[0] === 0xfe && content[1] === 0xff) ||
+      encoding === 2;
+    const hasBom =
+      content.length >= 2 &&
+      ((content[0] === 0xff && content[1] === 0xfe) ||
+        (content[0] === 0xfe && content[1] === 0xff));
+    const start = hasBom ? 2 : 0;
     for (let i = start; i < content.length - 1; i += 2) {
-      const code = content[i] | (content[i + 1] << 8);
+      const code = isBigEndian
+        ? (content[i] << 8) | content[i + 1]
+        : content[i] | (content[i + 1] << 8);
       if (code === 0) break;
       str += String.fromCharCode(code);
     }

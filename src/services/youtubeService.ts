@@ -27,15 +27,30 @@ export async function searchYouTube(query: string): Promise<YouTubeSearchResult[
 
   const videoId = extractYouTubeId(query.trim());
   if (videoId) {
+    let title = 'YouTube Track';
+    let artist = 'YouTube';
+    const thumbnail = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+    try {
+      const oembedRes = await fetch(
+        `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`
+      );
+      if (oembedRes.ok) {
+        const meta = await oembedRes.json();
+        if (meta.title) title = meta.title;
+        if (meta.author_name) artist = meta.author_name;
+      }
+    } catch {}
+
     const directResult: YouTubeSearchResult = {
       id: videoId,
-      title: 'Vidéo YouTube',
-      artist: 'YouTube',
+      title,
+      artist,
       duration: 0,
       durationFormatted: 'Audio',
-      thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      channelTitle: 'YouTube',
+      thumbnail,
+      thumbnailUrl: thumbnail,
+      channelTitle: artist,
     };
     return [directResult];
   }

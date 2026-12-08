@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { THEME } from '../constants/theme';
 import { Track } from '../types/music';
+import { savePickedArtwork } from '../services/fileManager';
 
 interface TagEditorProps {
   visible: boolean;
@@ -42,14 +43,15 @@ export const TagEditor: React.FC<TagEditorProps> = ({
 
   const handlePickImage = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [1, 1],
       quality: 0.8,
     });
 
     if (!result.canceled && result.assets && result.assets.length > 0) {
-      setArtworkUri(result.assets[0].uri);
+      const persistedUri = await savePickedArtwork(result.assets[0].uri, 'track_cover');
+      setArtworkUri(persistedUri);
     }
   };
 

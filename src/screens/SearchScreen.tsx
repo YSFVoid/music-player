@@ -1,15 +1,20 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text, TextInput, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity, Keyboard, Animated } from 'react-native';
+import React, { useState, useRef, useCallback } from 'react';
+import { View, Text, TextInput, FlatList, StyleSheet, TouchableOpacity, Keyboard, Animated } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { SearchResultItem } from '../components/SearchResultItem';
+import { SearchResultSkeletonList } from '../components/SkeletonLoader';
 import { THEME } from '../constants/theme';
 import { searchYouTube, getAudioStreamUrl, downloadYouTubeAudio, batchDownload } from '../services/youtubeService';
 import { YouTubeSearchResult, Track } from '../types/music';
 import { useAudio } from '../context/AudioContext';
+import { useLibrary } from '../context/LibraryContext';
+import { useSettings } from '../context/SettingsContext';
 
 export const SearchScreen: React.FC = () => {
   const { playTrack } = useAudio();
+  const { addTrack, addTracks, downloadedYoutubeIds } = useLibrary();
+  const { t } = useSettings();
   const [query, setQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [results, setResults] = useState<YouTubeSearchResult[]>([]);
@@ -100,6 +105,7 @@ export const SearchScreen: React.FC = () => {
       });
 
       if (track) {
+        await addTrack(track);
         showToast(`${item.title} downloaded!`);
       } else {
         showToast('Download failed');
@@ -144,8 +150,11 @@ export const SearchScreen: React.FC = () => {
     });
 
     try {
-      await batchDownload(selectedItems);
-      showToast(`${ids.length} tracks downloaded!`);
+      const downloaded = await batchDownload(selectedItems);
+      if (downloaded.length > 0) {
+        await addTracks(downloaded);
+      }
+      showToast(`${downloaded.length} ${t('tracksDownloaded')}`);
     } catch (error) {
       console.error('Batch download failed:', error);
       showToast('Some downloads failed');
@@ -161,7 +170,7 @@ export const SearchScreen: React.FC = () => {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Search</Text>
+        <Text style={styles.headerTitle}>{t('search')}</Text>
       </View>
 
       <View style={styles.searchBarContainer}>
@@ -169,7 +178,7 @@ export const SearchScreen: React.FC = () => {
           <Ionicons name="search" size={20} color={THEME.colors.textSecondary} style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search or paste YouTube link..."
+            placeholder={t('searchPlaceholder')}
             placeholderTextColor={THEME.colors.textTertiary}
             value={query}
             onChangeText={handleTextChange}
@@ -193,18 +202,20 @@ export const SearchScreen: React.FC = () => {
 
       <View style={styles.content}>
         {isSearching ? (
-          <View style={styles.centerContainer}>
-            <ActivityIndicator size="large" color={THEME.colors.accent} />
-          </View>
+          <SearchResultSkeletonList count={6} />
         ) : results.length === 0 ? (
           <View style={styles.centerContainer}>
             <Ionicons name="search-outline" size={64} color={THEME.colors.surfaceElevated} />
-            <Text style={styles.emptyText}>Search for a song or paste a YouTube link</Text>
+            <Text style={styles.emptyText}>{t('searchEmpty')}</Text>
           </View>
         ) : (
           <FlatList
             data={results}
             keyExtractor={(item) => item.id}
+            initialNumToRender={10}
+            maxToRenderPerBatch={10}
+            windowSize={5}
+            removeClippedSubviews
             renderItem={({ item }) => (
               <SearchResultItem
                 item={item}
@@ -215,6 +226,7 @@ export const SearchScreen: React.FC = () => {
                 onToggleSelect={() => toggleSelection(item.id)}
                 isDownloading={downloadingItems[item.id] !== undefined}
                 downloadProgress={downloadingItems[item.id]}
+                isInLibrary={downloadedYoutubeIds.has(item.id)}
               />
             )}
             contentContainerStyle={styles.listContent}
@@ -227,10 +239,12 @@ export const SearchScreen: React.FC = () => {
         <View style={styles.batchBottomBar}>
           <TouchableOpacity style={styles.batchButton} onPress={handleBatchDownload}>
             <Ionicons name="cloud-download" size={18} color="#000000" style={styles.batchIcon} />
-            <Text style={styles.batchButtonText}>Download {selectedIds.size} selected</Text>
+            <Text style={styles.batchButtonText}>
+              {t('downloadSelected', { count: selectedIds.size })}
+            </Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.cancelBatchButton} onPress={() => { setIsBatchMode(false); setSelectedIds(new Set()); }}>
-            <Text style={styles.cancelBatchText}>Cancel</Text>
+            <Text style={styles.cancelBatchText}>{t('cancel')}</Text>
           </TouchableOpacity>
         </View>
       )}

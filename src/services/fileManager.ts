@@ -64,9 +64,30 @@ export async function saveArtworkFile(imageUrl: string, filename: string): Promi
 }
 
 /**
+ * Copies a user-picked local image (e.g. from ImagePicker) into permanent artwork storage
+ * so iOS cache purges never break track covers or profile photos.
+ */
+export async function savePickedArtwork(sourceUri: string, filename = 'cover'): Promise<string> {
+  try {
+    await initStorageDirectories();
+    const extMatch = sourceUri.match(/\.([a-zA-Z0-9]+)(?:\?|$)/);
+    const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
+    const cleanName = `${Date.now()}_${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}.${ext}`;
+    const source = new File(sourceUri);
+    const destFile = new File(artworkDirectory, cleanName);
+    await source.copy(destFile);
+    return destFile.uri;
+  } catch (error) {
+    console.warn('Failed to persist picked artwork, keeping original URI:', error);
+    return sourceUri;
+  }
+}
+
+/**
  * Deletes a local audio file and its artwork if stored locally
  */
-export async function deleteLocalFile(fileUri: string): Promise<void> {
+export async function deleteLocalFile(fileUri?: string): Promise<void> {
+  if (!fileUri || !fileUri.startsWith('file://')) return;
   try {
     const file = new File(fileUri);
     if (file.exists) {
@@ -75,4 +96,57 @@ export async function deleteLocalFile(fileUri: string): Promise<void> {
   } catch (error) {
     console.error('Error deleting local file:', error);
   }
+}
+
+/**
+ * Computes total bytes used by local audio and artwork directories
+ */
+export async function getStorageUsage(): Promise<{ audioBytes: number; artworkBytes: number; fileCount: number }> {
+  await initStorageDirectories();
+  let audioBytes = 0;
+  let artworkBytes = 0;
+  let fileCount = 0;
+
+  try {
+    for (const item of audioDirectory.list()) {
+      if (item instanceof File) {
+        audioBytes += item.size ?? 0;
+        fileCount++;
+      }
+    }
+  } catch {}
+
+  try {
+    for (const item of artworkDirectory.list()) {
+      if (item instanceof File) {
+        artworkBytes += item.size ?? 0;
+        fileCount++;
+      }
+    }
+  } catch {}
+
+  return { audioBytes, artworkBytes, fileCount };
+}
+
+/**
+ * Removes orphaned audio/artwork files that are no longer referenced by any track or profile
+ */
+export async function cleanupOrphanFiles(referencedUris: Set<string>): Promise<number> {
+  await initStorageDirectories();
+  let removedCount = 0;
+
+  const cleanDir = (dir: Directory) => {
+    try {
+      for (const item of dir.list()) {
+        if (item instanceof File && !referencedUris.has(item.uri)) {
+          item.delete();
+          removedCount++;
+        }
+      }
+    } catch {}
+  };
+
+  cleanDir(audioDirectory);
+  cleanDir(artworkDirectory);
+  return removedCount;
 }

@@ -1,21 +1,43 @@
-import React from 'react';
-import { View, Text, StyleSheet, Pressable, Image } from 'react-native';
+import React, { useRef } from 'react';
+import { View, Text, StyleSheet, Pressable, Image, PanResponder } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { THEME } from '../constants/theme';
-import { useAudio } from '../context/AudioContext';
+import { useAudio, usePlaybackProgress } from '../context/AudioContext';
 
 interface MiniPlayerProps {
   onExpand: () => void;
 }
 
-export function MiniPlayer({ onExpand }: MiniPlayerProps) {
-  const { currentTrack, isPlaying, position, duration, togglePlayPause, skipNext } = useAudio();
+export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({ onExpand }) => {
+  const { currentTrack, isPlaying, togglePlayPause, skipNext, skipPrevious } = useAudio();
+  const { position, duration } = usePlaybackProgress();
+
+  const skipNextRef = useRef(skipNext);
+  const skipPrevRef = useRef(skipPrevious);
+  skipNextRef.current = skipNext;
+  skipPrevRef.current = skipPrevious;
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, gesture) =>
+        Math.abs(gesture.dx) > 18 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
+      onPanResponderRelease: (_, gesture) => {
+        if (gesture.dx < -45) {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          skipNextRef.current();
+        } else if (gesture.dx > 45) {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          skipPrevRef.current();
+        }
+      },
+    })
+  ).current;
 
   if (!currentTrack) return null;
 
-  const progress = duration > 0 ? (position / duration) * 100 : 0;
+  const progress = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
 
   const handlePlayPause = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -28,48 +50,53 @@ export function MiniPlayer({ onExpand }: MiniPlayerProps) {
   };
 
   return (
-    <Pressable onPress={onExpand} style={styles.container}>
-      <BlurView tint="dark" intensity={90} style={styles.blurView}>
-        {/* Thin progress bar */}
-        <View style={styles.progressBarContainer}>
-          <View style={[styles.progressBar, { width: `${progress}%` }]} />
-        </View>
-
-        <View style={styles.content}>
-          {currentTrack.artworkUri ? (
-            <Image source={{ uri: currentTrack.artworkUri }} style={styles.artwork} />
-          ) : (
-            <View style={styles.placeholderArtwork}>
-              <Ionicons name="musical-notes" size={22} color={THEME.colors.textSecondary} />
-            </View>
-          )}
-
-          <View style={styles.textContainer}>
-            <Text style={styles.title} numberOfLines={1}>
-              {currentTrack.title}
-            </Text>
-            <Text style={styles.artist} numberOfLines={1}>
-              {currentTrack.artist}
-            </Text>
+    <View {...panResponder.panHandlers}>
+      <Pressable onPress={onExpand} style={styles.container}>
+        <BlurView tint="dark" intensity={90} style={styles.blurView}>
+          {/* Thin progress bar */}
+          <View style={styles.progressBarContainer}>
+            <View style={[styles.progressBar, { width: `${progress}%` }]} />
           </View>
 
-          <View style={styles.controls}>
-            <Pressable onPress={handlePlayPause} style={styles.playButton} hitSlop={10}>
-              <Ionicons
-                name={isPlaying ? 'pause' : 'play'}
-                size={22}
-                color={THEME.colors.textPrimary}
+          <View style={styles.content}>
+            {currentTrack.artworkUri || currentTrack.artwork ? (
+              <Image
+                source={{ uri: currentTrack.artworkUri || currentTrack.artwork }}
+                style={styles.artwork}
               />
-            </Pressable>
-            <Pressable onPress={handleNext} style={styles.nextButton} hitSlop={10}>
-              <Ionicons name="play-skip-forward" size={20} color={THEME.colors.textSecondary} />
-            </Pressable>
+            ) : (
+              <View style={styles.placeholderArtwork}>
+                <Ionicons name="musical-notes" size={22} color={THEME.colors.textSecondary} />
+              </View>
+            )}
+
+            <View style={styles.textContainer}>
+              <Text style={styles.title} numberOfLines={1}>
+                {currentTrack.title}
+              </Text>
+              <Text style={styles.artist} numberOfLines={1}>
+                {currentTrack.artist}
+              </Text>
+            </View>
+
+            <View style={styles.controls}>
+              <Pressable onPress={handlePlayPause} style={styles.playButton} hitSlop={10}>
+                <Ionicons
+                  name={isPlaying ? 'pause' : 'play'}
+                  size={22}
+                  color={THEME.colors.textPrimary}
+                />
+              </Pressable>
+              <Pressable onPress={handleNext} style={styles.nextButton} hitSlop={10}>
+                <Ionicons name="play-skip-forward" size={20} color={THEME.colors.textSecondary} />
+              </Pressable>
+            </View>
           </View>
-        </View>
-      </BlurView>
-    </Pressable>
+        </BlurView>
+      </Pressable>
+    </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

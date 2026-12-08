@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   View, 
   Text, 
@@ -14,37 +14,42 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { THEME } from '../constants/theme';
-import { Track, Playlist } from '../types/music';
-import { 
-  getAllTracks, 
-  getAllPlaylists, 
-  toggleFavorite, 
-  deleteTrack, 
-  updateTrackMeta,
-  savePlaylist,
-  addTrackToPlaylist
-} from '../services/storageService';
+import { Track } from '../types/music';
 import { importAudioFiles } from '../services/importService';
 import { useAudio } from '../context/AudioContext';
+import { useLibrary } from '../context/LibraryContext';
 import { TrackItem } from '../components/TrackItem';
 import { PlaylistCard } from '../components/PlaylistCard';
 import { TagEditor } from '../components/TagEditor';
 import { PlaylistDetailModal } from '../components/PlaylistDetailModal';
+import { TrackListSkeleton } from '../components/SkeletonLoader';
 import { useSettings } from '../context/SettingsContext';
-import { generateId } from '../utils/helpers';
 
 type Tab = 'All' | 'Favorites' | 'Playlists' | 'Downloaded';
+type SortMode = 'recent' | 'title' | 'artist' | 'plays';
 const TABS: Tab[] = ['All', 'Favorites', 'Playlists', 'Downloaded'];
 
 export const LibraryScreen = () => {
-  const { currentTrack, playTrack } = useAudio();
+  const { currentTrack, playTrack, syncTrackUpdate } = useAudio();
+  const {
+    tracks,
+    playlists,
+    stats,
+    isLoaded,
+    refreshLibrary,
+    toggleFavoriteOptimistic,
+    deleteTrackOptimistic,
+    updateTrackMetaOptimistic,
+    createPlaylistOptimistic,
+    addTrackToPlaylistOptimistic,
+  } = useLibrary();
   const { settings, t, openSettings } = useSettings();
   
   const [activeTab, setActiveTab] = useState<Tab>('All');
+  const [sortMode, setSortMode] = useState<SortMode>('recent');
   const [searchQuery, setSearchQuery] = useState('');
-  
-  const [tracks, setTracks] = useState<Track[]>([]);
-  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   
   // Modals state
   const [selectedTrack, setSelectedTrack] = useState<Track | null>(null);
@@ -56,25 +61,28 @@ export const LibraryScreen = () => {
   const [playlistSelectorVisible, setPlaylistSelectorVisible] = useState(false);
 
   // Playlist detail state
-  const [activePlaylist, setActivePlaylist] = useState<Playlist | null>(null);
+  const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [playlistDetailVisible, setPlaylistDetailVisible] = useState(false);
 
-  const loadData = async () => {
-    const loadedTracks = await getAllTracks();
-    const loadedPlaylists = await getAllPlaylists();
-    setTracks(loadedTracks);
-    setPlaylists(loadedPlaylists);
-  };
+  const activePlaylist = activePlaylistId
+    ? playlists.find((p) => p.id === activePlaylistId) || null
+    : null;
 
   useEffect(() => {
-    loadData();
-  }, []);
+    if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    searchDebounceRef.current = setTimeout(() => {
+      setDebouncedQuery(searchQuery);
+    }, 300);
+    return () => {
+      if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    };
+  }, [searchQuery]);
 
   const handleImport = async () => {
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const success = await importAudioFiles();
-    if (success) {
-      loadData();
+    const added = await importAudioFiles();
+    if (added && added.length > 0) {
+      await refreshLibrary();
     }
   };
 
@@ -87,16 +95,27 @@ export const LibraryScreen = () => {
       filtered = filtered.filter(t => t.source === 'youtube' || t.source === 'local_import' || t.isDownloaded);
     }
     
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
+    if (debouncedQuery.trim()) {
+      const q = debouncedQuery.toLowerCase();
       filtered = filtered.filter(t => 
         t.title.toLowerCase().includes(q) || 
         (t.artist && t.artist.toLowerCase().includes(q))
       );
     }
+
+    const sorted = [...filtered];
+    if (sortMode === 'title') {
+      sorted.sort((a, b) => a.title.localeCompare(b.title));
+    } else if (sortMode === 'artist') {
+      sorted.sort((a, b) => (a.artist || '').localeCompare(b.artist || ''));
+    } else if (sortMode === 'plays') {
+      sorted.sort((a, b) => (stats.playCounts[b.id] || 0) - (stats.playCounts[a.id] || 0));
+    } else {
+      sorted.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    }
     
-    return filtered;
-  }, [tracks, activeTab, searchQuery]);
+    return sorted;
+  }, [tracks, activeTab, debouncedQuery, sortMode, stats.playCounts]);
 
   const handleTrackPress = (track: Track) => {
     playTrack(track, filteredTracks);
@@ -104,8 +123,8 @@ export const LibraryScreen = () => {
 
   const handleToggleFavorite = async (track: Track) => {
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const updated = await toggleFavorite(track.id);
-    if (updated) loadData();
+    const newStatus = await toggleFavoriteOptimistic(track.id);
+    syncTrackUpdate(track.id, { isFavorite: newStatus });
   };
 
   const handleOptionsPress = (track: Track) => {
@@ -115,45 +134,39 @@ export const LibraryScreen = () => {
 
   const handleDelete = async () => {
     if (selectedTrack) {
-      await deleteTrack(selectedTrack.id);
-      loadData();
+      const id = selectedTrack.id;
       setOptionsModalVisible(false);
+      await deleteTrackOptimistic(id);
     }
   };
 
   const handleSaveTags = async (updates: { title: string; artist: string; artworkUri?: string }) => {
     if (selectedTrack) {
-      await updateTrackMeta(selectedTrack.id, updates);
-      loadData();
+      await updateTrackMetaOptimistic(selectedTrack.id, updates);
+      syncTrackUpdate(selectedTrack.id, {
+        ...updates,
+        artwork: updates.artworkUri,
+      });
     }
   };
 
   const handleCreatePlaylist = async () => {
     if (newPlaylistName.trim()) {
       await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      const newPlaylist: Playlist = {
-        id: generateId(),
-        title: newPlaylistName.trim(),
-        name: newPlaylistName.trim(),
-        trackIds: selectedTrack ? [selectedTrack.id] : [],
-        createdAt: Date.now(),
-      };
-      await savePlaylist(newPlaylist);
+      await createPlaylistOptimistic(newPlaylistName.trim(), selectedTrack?.id);
       setNewPlaylistName('');
       setCreatePlaylistModalVisible(false);
       setSelectedTrack(null);
-      await loadData();
     }
   };
 
   const handleAddToPlaylist = async (playlistId: string) => {
     if (selectedTrack) {
       await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      await addTrackToPlaylist(playlistId, selectedTrack.id);
+      await addTrackToPlaylistOptimistic(playlistId, selectedTrack.id);
       setPlaylistSelectorVisible(false);
       setOptionsModalVisible(false);
       setSelectedTrack(null);
-      await loadData();
     }
   };
 
@@ -203,19 +216,54 @@ export const LibraryScreen = () => {
       </View>
 
       {activeTab !== 'Playlists' && (
-        <View style={styles.searchContainer}>
-          <Ionicons name="search" size={20} color={THEME.colors.textSecondary} style={styles.searchIcon} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder={t('searchTracks')}
-            placeholderTextColor={THEME.colors.textSecondary}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-          />
-        </View>
+        <>
+          <View style={styles.searchContainer}>
+            <Ionicons name="search" size={20} color={THEME.colors.textSecondary} style={styles.searchIcon} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder={t('searchTracks')}
+              placeholderTextColor={THEME.colors.textSecondary}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+            />
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.sortScroll}
+            style={styles.sortContainer}
+          >
+            {(
+              [
+                { key: 'recent', label: t('sortRecent') },
+                { key: 'title', label: t('sortTitle') },
+                { key: 'artist', label: t('sortArtist') },
+                { key: 'plays', label: t('sortPlays') },
+              ] as const
+            ).map((s) => {
+              const active = sortMode === s.key;
+              return (
+                <TouchableOpacity
+                  key={s.key}
+                  style={[styles.sortPill, active && styles.sortPillActive]}
+                  onPress={() => {
+                    Haptics.selectionAsync();
+                    setSortMode(s.key);
+                  }}
+                >
+                  <Text style={[styles.sortText, active && styles.sortTextActive]}>
+                    {s.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </>
       )}
 
-      {activeTab === 'Playlists' ? (
+      {!isLoaded ? (
+        <TrackListSkeleton count={7} />
+      ) : activeTab === 'Playlists' ? (
         <ScrollView contentContainerStyle={styles.playlistsGrid}>
           <TouchableOpacity 
             style={styles.createPlaylistCard}
@@ -239,7 +287,7 @@ export const LibraryScreen = () => {
                 tracks={playlistTracks}
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setActivePlaylist(playlist);
+                  setActivePlaylistId(playlist.id);
                   setPlaylistDetailVisible(true);
                 }}
               />
@@ -250,6 +298,10 @@ export const LibraryScreen = () => {
         <FlatList
           data={filteredTracks}
           keyExtractor={item => item.id}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={5}
+          removeClippedSubviews
           renderItem={({ item }) => (
             <TrackItem
               track={item}
@@ -374,33 +426,28 @@ export const LibraryScreen = () => {
       </Modal>
 
       {/* Tag Editor Modal */}
-      <TagEditor
-        visible={tagEditorVisible}
-        track={selectedTrack}
-        onSave={handleSaveTags}
-        onClose={() => setTagEditorVisible(false)}
-      />
+      {tagEditorVisible && (
+        <TagEditor
+          visible={tagEditorVisible}
+          track={selectedTrack}
+          onSave={handleSaveTags}
+          onClose={() => setTagEditorVisible(false)}
+        />
+      )}
 
       {/* Playlist Detail Modal */}
-      <PlaylistDetailModal
-        visible={playlistDetailVisible}
-        playlist={activePlaylist}
-        allTracks={tracks}
-        onClose={() => {
-          setPlaylistDetailVisible(false);
-          setActivePlaylist(null);
-        }}
-        onPlaylistUpdated={async () => {
-          await loadData();
-          if (activePlaylist) {
-            const updatedPlaylists = await getAllPlaylists();
-            const refreshed = updatedPlaylists.find(p => p.id === activePlaylist.id);
-            if (refreshed) {
-              setActivePlaylist(refreshed);
-            }
-          }
-        }}
-      />
+      {playlistDetailVisible && (
+        <PlaylistDetailModal
+          visible={playlistDetailVisible}
+          playlist={activePlaylist}
+          allTracks={tracks}
+          onClose={() => {
+            setPlaylistDetailVisible(false);
+            setActivePlaylistId(null);
+          }}
+          onPlaylistUpdated={refreshLibrary}
+        />
+      )}
     </SafeAreaView>
   );
 };
@@ -511,6 +558,36 @@ const styles = StyleSheet.create({
     height: 44,
     color: THEME.colors.textPrimary,
     fontSize: 15,
+  },
+  sortContainer: {
+    maxHeight: 34,
+    marginBottom: THEME.spacing.sm,
+  },
+  sortScroll: {
+    paddingHorizontal: THEME.spacing.lg,
+    gap: 8,
+    alignItems: 'center',
+  },
+  sortPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  sortPillActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    borderColor: 'rgba(255, 255, 255, 0.3)',
+  },
+  sortText: {
+    color: THEME.colors.textTertiary,
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  sortTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
   listContent: {
     paddingBottom: 100,

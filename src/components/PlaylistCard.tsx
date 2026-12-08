@@ -10,7 +10,7 @@ interface PlaylistCardProps {
   onPress: () => void;
 }
 
-export const PlaylistCard: React.FC<PlaylistCardProps> = ({
+export const PlaylistCard: React.FC<PlaylistCardProps> = React.memo(({
   playlist,
   tracks,
   onPress,
@@ -66,7 +66,7 @@ export const PlaylistCard: React.FC<PlaylistCardProps> = ({
       </Text>
     </TouchableOpacity>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {
