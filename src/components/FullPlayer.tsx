@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
+  PanResponder,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,10 +19,13 @@ import Slider from '@react-native-community/slider';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { THEME } from '../constants/theme';
+import { SPRING_PRESETS, rubberBand } from '../constants/motion';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 import { useAudio, usePlaybackProgress, PlaybackRate } from '../context/AudioContext';
 import { useLibrary } from '../context/LibraryContext';
 import { useSettings } from '../context/SettingsContext';
 import { getLyricsForTrack, TrackLyrics } from '../services/lyricsService';
+import { RollingNumber, SquashPressable, PeakCelebrateBadge } from './MotionPrimitives';
 
 const { width } = Dimensions.get('window');
 const ARTWORK_SIZE = width - 48;
@@ -69,7 +73,49 @@ export function FullPlayer({ visible, onClose }: FullPlayerProps) {
   const [lyrics, setLyrics] = useState<TrackLyrics | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
 
+  const reducedMotion = useReducedMotion();
   const scaleAnim = useRef(new Animated.Value(isPlaying ? 1 : 0.92)).current;
+  const playMorphRotate = useRef(new Animated.Value(isPlaying ? 1 : 0)).current;
+  const dragY = useRef(new Animated.Value(0)).current;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Principles 9, 17, 19: Rubber-banding + Interruptible Fling-to-dismiss
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 14 && Math.abs(g.dy) > Math.abs(g.dx) * 1.4,
+      onPanResponderGrant: () => {
+        dragY.stopAnimation();
+      },
+      onPanResponderMove: (_, g) => {
+        if (reducedMotion) return;
+        dragY.setValue(g.dy < 0 ? rubberBand(g.dy, 40) : g.dy);
+      },
+      onPanResponderRelease: (_, g) => {
+        if (g.dy > 130 || g.vy > 0.65) {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          if (reducedMotion) {
+            onCloseRef.current();
+            return;
+          }
+          Animated.timing(dragY, {
+            toValue: 700,
+            duration: 200,
+            useNativeDriver: true,
+          }).start(() => {
+            dragY.setValue(0);
+            onCloseRef.current();
+          });
+        } else {
+          Animated.spring(dragY, {
+            toValue: 0,
+            ...SPRING_PRESETS.fling,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+    })
+  ).current;
 
   const liveTrack = currentTrack
     ? tracks.find((tr) => tr.id === currentTrack.id) || currentTrack
@@ -77,13 +123,24 @@ export function FullPlayer({ visible, onClose }: FullPlayerProps) {
   const isFavorite = liveTrack?.isFavorite || false;
 
   useEffect(() => {
-    Animated.spring(scaleAnim, {
-      toValue: isPlaying ? 1 : 0.92,
-      useNativeDriver: true,
-      tension: 100,
-      friction: 10,
-    }).start();
-  }, [isPlaying, scaleAnim]);
+    if (reducedMotion) {
+      scaleAnim.setValue(1);
+      playMorphRotate.setValue(isPlaying ? 1 : 0);
+      return;
+    }
+    Animated.parallel([
+      Animated.spring(scaleAnim, {
+        toValue: isPlaying ? 1 : 0.92,
+        ...SPRING_PRESETS.gentle,
+        useNativeDriver: true,
+      }),
+      Animated.spring(playMorphRotate, {
+        toValue: isPlaying ? 1 : 0,
+        ...SPRING_PRESETS.snappy,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [isPlaying, reducedMotion, scaleAnim, playMorphRotate]);
 
   useEffect(() => {
     setLyrics(null);
@@ -139,14 +196,20 @@ export function FullPlayer({ visible, onClose }: FullPlayerProps) {
         ? `${Math.ceil(sleepTimerRemaining / 60)}m`
         : null;
 
+  const morphRotation = playMorphRotate.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '90deg'],
+  });
+
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <Animated.View style={[styles.container, { transform: [{ translateY: dragY }] }]}>
       <LinearGradient
         colors={gradientColors}
         style={[styles.container, { paddingTop: insets.top }]}
       >
-        {/* Top Bar */}
-        <View style={styles.topBar}>
+        {/* Top Bar (draggable fling handle) */}
+        <View style={styles.topBar} {...panResponder.panHandlers}>
           <View style={styles.dragIndicator} />
           <Pressable onPress={onClose} style={styles.closeButton} hitSlop={15}>
             <Ionicons name="chevron-down" size={30} color={THEME.colors.textPrimary} />
@@ -254,72 +317,82 @@ export function FullPlayer({ visible, onClose }: FullPlayerProps) {
             }}
           />
           <View style={styles.timeContainer}>
-            <Text style={styles.timeText}>{formatTime(displayPos)}</Text>
-            <Text style={styles.timeText}>-{formatTime(remaining > 0 ? remaining : 0)}</Text>
+            <RollingNumber value={formatTime(displayPos)} style={styles.timeText} />
+            <RollingNumber
+              value={`-${formatTime(remaining > 0 ? remaining : 0)}`}
+              style={styles.timeText}
+            />
           </View>
         </View>
 
         {/* Main Controls */}
         <View style={styles.mainControls}>
-          <Pressable
+          <SquashPressable
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               toggleShuffle();
             }}
-            hitSlop={15}
             style={[styles.controlPill, isShuffle && styles.controlPillActive]}
+            haptic={false}
           >
             <Ionicons
               name="shuffle"
               size={22}
               color={isShuffle ? THEME.colors.textPrimary : THEME.colors.textTertiary}
             />
-          </Pressable>
+          </SquashPressable>
 
-          <Pressable
+          <SquashPressable
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               skipPrevious();
             }}
-            hitSlop={15}
             style={styles.iconButton}
+            haptic={false}
           >
             <Ionicons name="play-skip-back" size={28} color={THEME.colors.textPrimary} />
-          </Pressable>
+          </SquashPressable>
 
-          <Pressable
+          {/* Von Restorff primary CTA + Morphing Play/Pause */}
+          <SquashPressable
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
               togglePlayPause();
             }}
             style={styles.playPauseButton}
+            haptic={false}
           >
-            <Ionicons
-              name={isPlaying ? 'pause' : 'play'}
-              size={30}
-              color="#000000"
-              style={{ marginLeft: isPlaying ? 0 : 3 }}
-            />
-          </Pressable>
+            <Animated.View style={{ transform: [{ rotate: morphRotation }] }}>
+              <Ionicons
+                name={isPlaying ? 'pause' : 'play'}
+                size={30}
+                color="#000000"
+                style={{
+                  marginLeft: isPlaying ? 0 : 3,
+                  transform: [{ rotate: isPlaying ? '-90deg' : '0deg' }],
+                }}
+              />
+            </Animated.View>
+          </SquashPressable>
 
-          <Pressable
+          <SquashPressable
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               skipNext();
             }}
-            hitSlop={15}
             style={styles.iconButton}
+            haptic={false}
           >
             <Ionicons name="play-skip-forward" size={28} color={THEME.colors.textPrimary} />
-          </Pressable>
+          </SquashPressable>
 
-          <Pressable
+          <SquashPressable
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               toggleRepeat();
             }}
-            hitSlop={15}
             style={[styles.controlPill, repeatMode !== 'off' && styles.controlPillActive]}
+            haptic={false}
           >
             <Ionicons
               name="repeat"
@@ -331,18 +404,20 @@ export function FullPlayer({ visible, onClose }: FullPlayerProps) {
                 <Text style={styles.repeatOneText}>1</Text>
               </View>
             )}
-          </Pressable>
+          </SquashPressable>
         </View>
 
         {/* Bottom Controls: Favorite, Lyrics, Sleep Timer, Queue */}
         <View style={styles.bottomControls}>
-          <Pressable onPress={handleToggleFavorite} hitSlop={12} style={styles.bottomButton}>
-            <Ionicons
-              name={isFavorite ? 'heart' : 'heart-outline'}
-              size={22}
-              color={isFavorite ? activeTheme.accentColor : THEME.colors.textSecondary}
-            />
-          </Pressable>
+          <SquashPressable onPress={handleToggleFavorite} style={styles.bottomButton} haptic={false}>
+            <PeakCelebrateBadge triggerKey={isFavorite}>
+              <Ionicons
+                name={isFavorite ? 'heart' : 'heart-outline'}
+                size={22}
+                color={isFavorite ? activeTheme.accentColor : THEME.colors.textSecondary}
+              />
+            </PeakCelebrateBadge>
+          </SquashPressable>
 
           <Pressable
             onPress={() => {
@@ -391,6 +466,7 @@ export function FullPlayer({ visible, onClose }: FullPlayerProps) {
           </Pressable>
         </View>
       </LinearGradient>
+      </Animated.View>
 
       {/* Queue Modal */}
       <Modal

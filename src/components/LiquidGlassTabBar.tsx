@@ -1,11 +1,13 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, Animated } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSettings } from '../context/SettingsContext';
+import { SPRING_PRESETS } from '../constants/motion';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 
 export type TabName = 'home' | 'search' | 'library';
 
@@ -31,7 +33,51 @@ export const LiquidGlassTabBar: React.FC<LiquidGlassTabBarProps> = React.memo(
   ({ activeTab, onTabPress }) => {
     const insets = useSafeAreaInsets();
     const { t, activeTheme } = useSettings();
+    const reducedMotion = useReducedMotion();
     const bottomOffset = Math.max(insets.bottom, 12);
+
+    const [rowWidth, setRowWidth] = useState(0);
+    const activeIndex = TABS.findIndex((tab) => tab.name === activeTab);
+    const tabWidth = rowWidth > 0 ? (rowWidth - 10) / TABS.length : 0;
+
+    // Principle 4 & 17: Interruptible shared-element sliding glass pill (GPU transform only)
+    const pillTranslateX = useRef(new Animated.Value(0)).current;
+    const pillScaleX = useRef(new Animated.Value(1)).current;
+    const pillScaleY = useRef(new Animated.Value(1)).current;
+
+    useEffect(() => {
+      if (tabWidth <= 0) return;
+      const targetX = activeIndex * tabWidth;
+
+      if (reducedMotion) {
+        pillTranslateX.setValue(targetX);
+        pillScaleX.setValue(1);
+        pillScaleY.setValue(1);
+        return;
+      }
+
+      // Squash & stretch along travel vector as the shared pill glides
+      pillScaleX.setValue(1.08);
+      pillScaleY.setValue(0.92);
+
+      Animated.parallel([
+        Animated.spring(pillTranslateX, {
+          toValue: targetX,
+          ...SPRING_PRESETS.snappy,
+          useNativeDriver: true,
+        }),
+        Animated.spring(pillScaleX, {
+          toValue: 1,
+          ...SPRING_PRESETS.elastic,
+          useNativeDriver: true,
+        }),
+        Animated.spring(pillScaleY, {
+          toValue: 1,
+          ...SPRING_PRESETS.elastic,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    }, [activeIndex, tabWidth, reducedMotion, pillTranslateX, pillScaleX, pillScaleY]);
 
     return (
       <View style={[styles.outerContainer, { bottom: bottomOffset }]} pointerEvents="box-none">
@@ -39,14 +85,51 @@ export const LiquidGlassTabBar: React.FC<LiquidGlassTabBarProps> = React.memo(
           <BlurView intensity={80} tint="dark" style={styles.pillBlur}>
             {/* Subtle top glass specular sheen */}
             <LinearGradient
-              colors={['rgba(255, 255, 255, 0.14)', 'rgba(255, 255, 255, 0.02)', 'rgba(0, 0, 0, 0.18)']}
+              colors={[
+                'rgba(255, 255, 255, 0.14)',
+                'rgba(255, 255, 255, 0.02)',
+                'rgba(0, 0, 0, 0.18)',
+              ]}
               start={{ x: 0.5, y: 0 }}
               end={{ x: 0.5, y: 1 }}
               style={styles.specularOverlay}
               pointerEvents="none"
             />
 
-            <View style={styles.row}>
+            <View
+              style={styles.row}
+              onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
+            >
+              {/* Shared Sliding Active Glass Capsule */}
+              {tabWidth > 0 && (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.sharedActivePill,
+                    {
+                      width: tabWidth,
+                      shadowColor: activeTheme.accentColor,
+                      transform: [
+                        { translateX: pillTranslateX },
+                        { scaleX: pillScaleX },
+                        { scaleY: pillScaleY },
+                      ],
+                    },
+                  ]}
+                >
+                  <LinearGradient
+                    colors={[
+                      'rgba(255, 255, 255, 0.22)',
+                      activeTheme.ambientGlow,
+                      'rgba(255, 255, 255, 0.06)',
+                    ]}
+                    start={{ x: 0.5, y: 0 }}
+                    end={{ x: 0.5, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </Animated.View>
+              )}
+
               {TABS.map((tab) => {
                 const isActive = activeTab === tab.name;
                 return (
@@ -61,37 +144,14 @@ export const LiquidGlassTabBar: React.FC<LiquidGlassTabBarProps> = React.memo(
                     }}
                     activeOpacity={0.8}
                   >
-                    <View
-                      style={[
-                        styles.tabCapsule,
-                        isActive && [
-                          styles.tabCapsuleActive,
-                          { shadowColor: activeTheme.accentColor },
-                        ],
-                      ]}
-                    >
-                      {isActive && (
-                        <LinearGradient
-                          colors={[
-                            'rgba(255, 255, 255, 0.22)',
-                            activeTheme.ambientGlow,
-                            'rgba(255, 255, 255, 0.06)',
-                          ]}
-                          start={{ x: 0.5, y: 0 }}
-                          end={{ x: 0.5, y: 1 }}
-                          style={StyleSheet.absoluteFill}
-                        />
-                      )}
+                    <View style={styles.tabContent}>
                       <Ionicons
                         name={isActive ? tab.iconFilled : tab.icon}
                         size={21}
                         color={isActive ? '#FFFFFF' : 'rgba(255, 255, 255, 0.68)'}
                       />
                       <Text
-                        style={[
-                          styles.label,
-                          isActive && styles.labelActive,
-                        ]}
+                        style={[styles.label, isActive && styles.labelActive]}
                         numberOfLines={1}
                       >
                         {t(tab.labelKey)}
@@ -143,28 +203,32 @@ const styles = StyleSheet.create({
     paddingHorizontal: 5,
     paddingVertical: 5,
   },
-  tabTouch: {
-    flex: 1,
-    height: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  tabCapsule: {
-    width: '100%',
-    height: '100%',
+  sharedActivePill: {
+    position: 'absolute',
+    left: 5,
+    top: 5,
+    bottom: 5,
     borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
     overflow: 'hidden',
-    gap: 2,
-  },
-  tabCapsuleActive: {
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.34)',
     backgroundColor: 'rgba(255, 255, 255, 0.1)',
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.45,
     shadowRadius: 12,
+  },
+  tabTouch: {
+    flex: 1,
+    height: '100%',
+    minWidth: 44,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  tabContent: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
   },
   label: {
     fontSize: 11,

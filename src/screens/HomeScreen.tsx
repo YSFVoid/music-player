@@ -23,6 +23,7 @@ import { getGreeting, formatListeningTime } from '../utils/helpers';
 import { PlaylistCard } from '../components/PlaylistCard';
 import { PlaylistDetailModal } from '../components/PlaylistDetailModal';
 import { useSettings } from '../context/SettingsContext';
+import { RollingNumber, StaggerItem } from '../components/MotionPrimitives';
 
 interface HomeScreenProps {
   onNavigateToSearch?: () => void;
@@ -145,9 +146,13 @@ export const HomeScreen = ({ onNavigateToSearch }: HomeScreenProps) => {
           <View style={styles.replayInfo}>
             {stats && stats.totalSecondsListened > 0 ? (
               <>
-                <Text style={styles.replayTitle}>
-                  {formatListeningTime(stats.totalSecondsListened)} {t('hoursListened')}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <RollingNumber
+                    value={formatListeningTime(stats.totalSecondsListened)}
+                    style={styles.replayTitle}
+                  />
+                  <Text style={styles.replayTitle}>{t('hoursListened')}</Text>
+                </View>
                 {topTrackName && (
                   <Text style={styles.replaySubtitle} numberOfLines={1}>
                     {t('topTrack')}: {topTrackName}
@@ -160,34 +165,40 @@ export const HomeScreen = ({ onNavigateToSearch }: HomeScreenProps) => {
           </View>
         </LinearGradient>
 
-        {/* Écoutés récemment */}
+        {/* Écoutés récemment (Scroll Snap) */}
         {recentTracks.length > 0 && (
-          <View style={styles.section}>
+          <StaggerItem index={0} style={styles.section}>
             <Text style={styles.sectionTitle}>{t('recentlyPlayed')}</Text>
             <FlatList
               data={recentTracks}
               renderItem={renderTrackItem}
               keyExtractor={(item) => item.id}
               horizontal
+              snapToInterval={146}
+              snapToAlignment="start"
+              decelerationRate="fast"
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.horizontalList}
             />
-          </View>
+          </StaggerItem>
         )}
 
-        {/* Coups de cœur */}
+        {/* Coups de cœur (Scroll Snap) */}
         {favorites.length > 0 && (
-          <View style={styles.section}>
+          <StaggerItem index={1} style={styles.section}>
             <Text style={styles.sectionTitle}>{t('favorites')}</Text>
             <FlatList
               data={favorites}
               renderItem={renderTrackItem}
               keyExtractor={(item) => item.id}
               horizontal
+              snapToInterval={146}
+              snapToAlignment="start"
+              decelerationRate="fast"
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.horizontalList}
             />
-          </View>
+          </StaggerItem>
         )}
 
         {/* Playlists */}

@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { SearchResultItem } from '../components/SearchResultItem';
 import { SearchResultSkeletonList } from '../components/SkeletonLoader';
+import { StaggerItem } from '../components/MotionPrimitives';
 import { THEME } from '../constants/theme';
 import { searchYouTube, getAudioStreamUrl, downloadYouTubeAudio, batchDownload } from '../services/youtubeService';
 import { YouTubeSearchResult, Track } from '../types/music';
@@ -219,18 +220,20 @@ export const SearchScreen: React.FC = () => {
             maxToRenderPerBatch={10}
             windowSize={5}
             removeClippedSubviews
-            renderItem={({ item }) => (
-              <SearchResultItem
-                item={item}
-                onPreview={() => handlePreview(item)}
-                onDownload={() => handleDownload(item)}
-                isSelectable={isBatchMode}
-                isSelected={selectedIds.has(item.id)}
-                onToggleSelect={() => toggleSelection(item.id)}
-                isDownloading={downloadingItems[item.id] !== undefined}
-                downloadProgress={downloadingItems[item.id]}
-                isInLibrary={downloadedYoutubeIds.has(item.id)}
-              />
+            renderItem={({ item, index }) => (
+              <StaggerItem index={index}>
+                <SearchResultItem
+                  item={item}
+                  onPreview={() => handlePreview(item)}
+                  onDownload={() => handleDownload(item)}
+                  isSelectable={isBatchMode}
+                  isSelected={selectedIds.has(item.id)}
+                  onToggleSelect={() => toggleSelection(item.id)}
+                  isDownloading={downloadingItems[item.id] !== undefined}
+                  downloadProgress={downloadingItems[item.id]}
+                  isInLibrary={downloadedYoutubeIds.has(item.id)}
+                />
+              </StaggerItem>
             )}
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}

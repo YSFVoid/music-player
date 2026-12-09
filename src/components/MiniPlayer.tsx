@@ -1,10 +1,13 @@
-import React, { useRef } from 'react';
-import { View, Text, StyleSheet, Pressable, Image, PanResponder } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { View, Text, StyleSheet, Pressable, Image, PanResponder, Animated } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { THEME } from '../constants/theme';
 import { useAudio, usePlaybackProgress } from '../context/AudioContext';
+import { SPRING_PRESETS, rubberBand } from '../constants/motion';
+import { useReducedMotion } from '../hooks/useReducedMotion';
+import { SquashPressable } from './MotionPrimitives';
 
 interface MiniPlayerProps {
   onExpand: () => void;
@@ -13,31 +16,57 @@ interface MiniPlayerProps {
 export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({ onExpand }) => {
   const { currentTrack, isPlaying, togglePlayPause, skipNext, skipPrevious } = useAudio();
   const { position, duration } = usePlaybackProgress();
+  const reducedMotion = useReducedMotion();
+  const [barWidth, setBarWidth] = useState(0);
 
+  const dragX = useRef(new Animated.Value(0)).current;
   const skipNextRef = useRef(skipNext);
   const skipPrevRef = useRef(skipPrevious);
   skipNextRef.current = skipNext;
   skipPrevRef.current = skipPrevious;
 
+  // Principle 9, 17, 19: Live interruptible gesture + rubber-banding + velocity fling
   const panResponder = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_, gesture) =>
-        Math.abs(gesture.dx) > 18 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
+        Math.abs(gesture.dx) > 12 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4,
+      onPanResponderGrant: () => {
+        dragX.stopAnimation();
+      },
+      onPanResponderMove: (_, gesture) => {
+        if (!reducedMotion) {
+          dragX.setValue(rubberBand(gesture.dx, 75));
+        }
+      },
       onPanResponderRelease: (_, gesture) => {
-        if (gesture.dx < -45) {
+        if (gesture.dx < -45 || gesture.vx < -0.5) {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
           skipNextRef.current();
-        } else if (gesture.dx > 45) {
+        } else if (gesture.dx > 45 || gesture.vx > 0.5) {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
           skipPrevRef.current();
         }
+        Animated.spring(dragX, {
+          toValue: 0,
+          ...SPRING_PRESETS.fling,
+          useNativeDriver: true,
+        }).start();
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(dragX, {
+          toValue: 0,
+          ...SPRING_PRESETS.fling,
+          useNativeDriver: true,
+        }).start();
       },
     })
   ).current;
 
   if (!currentTrack) return null;
 
-  const progress = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+  const ratio = duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0;
+  // GPU-composited progress bar via translateX + scaleX (zero layout width animation)
+  const translateProgressX = barWidth > 0 ? -((1 - ratio) * barWidth) / 2 : 0;
 
   const handlePlayPause = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -50,12 +79,30 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({ onExpand }) =
   };
 
   return (
-    <View {...panResponder.panHandlers}>
+    <Animated.View
+      {...panResponder.panHandlers}
+      style={{ transform: [{ translateX: dragX }] }}
+    >
       <Pressable onPress={onExpand} style={styles.container}>
-        <BlurView tint="dark" intensity={90} style={styles.blurView}>
-          {/* Thin progress bar */}
+        <BlurView
+          tint="dark"
+          intensity={90}
+          style={styles.blurView}
+          onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
+        >
+          {/* GPU-composited thin progress bar */}
           <View style={styles.progressBarContainer}>
-            <View style={[styles.progressBar, { width: `${progress}%` }]} />
+            <View
+              style={[
+                styles.progressBar,
+                {
+                  transform: [
+                    { translateX: translateProgressX },
+                    { scaleX: ratio },
+                  ],
+                },
+              ]}
+            />
           </View>
 
           <View style={styles.content}>
@@ -80,21 +127,21 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = React.memo(({ onExpand }) =
             </View>
 
             <View style={styles.controls}>
-              <Pressable onPress={handlePlayPause} style={styles.playButton} hitSlop={10}>
+              <SquashPressable onPress={handlePlayPause} style={styles.playButton} haptic={false}>
                 <Ionicons
                   name={isPlaying ? 'pause' : 'play'}
-                  size={22}
+                  size={20}
                   color={THEME.colors.textPrimary}
                 />
-              </Pressable>
-              <Pressable onPress={handleNext} style={styles.nextButton} hitSlop={10}>
+              </SquashPressable>
+              <SquashPressable onPress={handleNext} style={styles.nextButton} haptic={false}>
                 <Ionicons name="play-skip-forward" size={20} color={THEME.colors.textSecondary} />
-              </Pressable>
+              </SquashPressable>
             </View>
           </View>
         </BlurView>
       </Pressable>
-    </View>
+    </Animated.View>
   );
 });
 
@@ -123,8 +170,10 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     zIndex: 1,
+    overflow: 'hidden',
   },
   progressBar: {
+    width: '100%',
     height: '100%',
     backgroundColor: THEME.colors.accent,
   },
@@ -174,22 +223,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   playButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: 'rgba(255, 255, 255, 0.12)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.16)',
     justifyContent: 'center',
     alignItems: 'center',
-    marginLeft: 8,
+    marginLeft: 4,
   },
   nextButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     justifyContent: 'center',
     alignItems: 'center',
-    marginLeft: 6,
+    marginLeft: 2,
   },
 });

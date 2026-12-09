@@ -23,6 +23,7 @@ import { PlaylistCard } from '../components/PlaylistCard';
 import { TagEditor } from '../components/TagEditor';
 import { PlaylistDetailModal } from '../components/PlaylistDetailModal';
 import { TrackListSkeleton } from '../components/SkeletonLoader';
+import { StaggerItem, ChangePulseWrapper } from '../components/MotionPrimitives';
 import { useSettings } from '../context/SettingsContext';
 
 type Tab = 'All' | 'Favorites' | 'Playlists' | 'Downloaded';
@@ -302,14 +303,18 @@ export const LibraryScreen = () => {
           maxToRenderPerBatch={12}
           windowSize={5}
           removeClippedSubviews
-          renderItem={({ item }) => (
-            <TrackItem
-              track={item}
-              isPlaying={currentTrack?.id === item.id}
-              onPress={() => handleTrackPress(item)}
-              onToggleFavorite={() => handleToggleFavorite(item)}
-              onOptions={() => handleOptionsPress(item)}
-            />
+          renderItem={({ item, index }) => (
+            <StaggerItem index={index}>
+              <ChangePulseWrapper pulseKey={`${item.isFavorite}_${item.title}`}>
+                <TrackItem
+                  track={item}
+                  isPlaying={currentTrack?.id === item.id}
+                  onPress={() => handleTrackPress(item)}
+                  onToggleFavorite={() => handleToggleFavorite(item)}
+                  onOptions={() => handleOptionsPress(item)}
+                />
+              </ChangePulseWrapper>
+            </StaggerItem>
           )}
           contentContainerStyle={styles.listContent}
         />

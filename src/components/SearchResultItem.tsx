@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, Image, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../constants/theme';
 import { YouTubeSearchResult } from '../types/music';
+import { RollingNumber, PeakCelebrateBadge } from './MotionPrimitives';
 
 interface Props {
   item: YouTubeSearchResult;
@@ -27,12 +28,27 @@ export const SearchResultItem: React.FC<Props> = React.memo(({
   downloadProgress = 0,
   isInLibrary = false,
 }) => {
+  const [cardWidth, setCardWidth] = useState(0);
+  const progress = Math.min(1, Math.max(0, downloadProgress));
+  const translateProgressX = cardWidth > 0 ? -((1 - progress) * cardWidth) / 2 : 0;
+
+  // Principle 10: Labor Illusion — transparent sequential stage feedback
+  const stageLabel =
+    progress < 0.25
+      ? 'Resolving...'
+      : progress < 0.5
+        ? 'Extracting...'
+        : progress < 0.85
+          ? 'Downloading...'
+          : 'Saving...';
+
   return (
     <TouchableOpacity
       style={[
         styles.container,
         isSelectable && isSelected && styles.selectedContainer
       ]}
+      onLayout={(e) => setCardWidth(e.nativeEvent.layout.width)}
       onPress={isSelectable ? onToggleSelect : onPreview}
       onLongPress={!isSelectable && onToggleSelect ? onToggleSelect : undefined}
       activeOpacity={0.7}
@@ -57,23 +73,28 @@ export const SearchResultItem: React.FC<Props> = React.memo(({
           {item.title}
         </Text>
         <Text style={styles.artist} numberOfLines={1}>
-          {item.channelTitle || item.artist}
+          {isDownloading ? stageLabel : item.channelTitle || item.artist}
         </Text>
       </View>
 
       {!isSelectable && (
         <View style={styles.actionsContainer}>
-          <TouchableOpacity style={styles.actionButton} onPress={onPreview}>
+          <TouchableOpacity style={styles.actionButton} onPress={onPreview} hitSlop={6}>
             <Ionicons name="play-circle" size={28} color="#FFFFFF" />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.actionButton} onPress={onDownload} disabled={isDownloading}>
+          <TouchableOpacity style={styles.actionButton} onPress={onDownload} disabled={isDownloading} hitSlop={6}>
             {isDownloading ? (
               <View style={styles.downloadingContainer}>
-                <Ionicons name="cloud-download" size={24} color="#FFFFFF" />
-                <Text style={styles.progressText}>{Math.round(downloadProgress * 100)}%</Text>
+                <Ionicons name="cloud-download" size={22} color="#FFFFFF" />
+                <RollingNumber
+                  value={`${Math.round(progress * 100)}%`}
+                  style={styles.progressText}
+                />
               </View>
             ) : isInLibrary ? (
-              <Ionicons name="checkmark-circle" size={26} color="#4ADE80" />
+              <PeakCelebrateBadge triggerKey={isInLibrary}>
+                <Ionicons name="checkmark-circle" size={26} color="#4ADE80" />
+              </PeakCelebrateBadge>
             ) : (
               <Ionicons name="cloud-download-outline" size={26} color="#FFFFFF" />
             )}
@@ -82,7 +103,15 @@ export const SearchResultItem: React.FC<Props> = React.memo(({
       )}
 
       {isDownloading && (
-        <View style={[styles.progressBar, { width: `${downloadProgress * 100}%` }]} />
+        <View
+          style={[
+            styles.progressBar,
+            {
+              width: '100%',
+              transform: [{ translateX: translateProgressX }, { scaleX: progress }],
+            },
+          ]}
+        />
       )}
     </TouchableOpacity>
   );
