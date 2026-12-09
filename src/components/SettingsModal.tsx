@@ -9,6 +9,7 @@ import {
   Image,
   ScrollView,
   Alert,
+  Share,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,6 +22,7 @@ import { useLibrary } from '../context/LibraryContext';
 import { Language } from '../constants/translations';
 import { AppThemeScreen } from './AppThemeScreen';
 import { savePickedArtwork, getStorageUsage, cleanupOrphanFiles } from '../services/fileManager';
+import { getErrorLogs, clearErrorLogs, ErrorLogEntry } from '../services/errorLogger';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -47,6 +49,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
   const [isSavingName, setIsSavingName] = useState(false);
   const { tracks } = useLibrary();
   const [storageInfo, setStorageInfo] = useState<{ audioBytes: number; artworkBytes: number; fileCount: number } | null>(null);
+  const [errorLogs, setErrorLogs] = useState<ErrorLogEntry[]>([]);
+  const [logsModalVisible, setLogsModalVisible] = useState(false);
 
   useEffect(() => {
     setNameInput(settings.name);
@@ -55,10 +59,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
   useEffect(() => {
     if (visible) {
       getStorageUsage().then(setStorageInfo).catch(() => {});
+      getErrorLogs().then(setErrorLogs).catch(() => {});
     } else {
       setCurrentScreen('main');
     }
   }, [visible]);
+
+  const handleShareLogs = async () => {
+    if (errorLogs.length === 0) return;
+    const text = errorLogs
+      .map(
+        (l) =>
+          `[${new Date(l.timestamp).toISOString()}] [${l.tag}] ${l.message}${l.details ? `\n${l.details}` : ''}`
+      )
+      .join('\n\n---\n\n');
+    await Share.share({ message: text });
+  };
+
+  const handleClearLogs = async () => {
+    await clearErrorLogs();
+    setErrorLogs([]);
+  };
 
   const handleCleanOrphans = async () => {
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -360,6 +381,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
                     {t('cleanOrphans')}
                   </Text>
                 </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    getErrorLogs().then(setErrorLogs);
+                    setLogsModalVisible(true);
+                  }}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    paddingVertical: 10,
+                    paddingHorizontal: 12,
+                    marginTop: 8,
+                    borderRadius: 12,
+                    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                    borderWidth: 1,
+                    borderColor: 'rgba(255, 255, 255, 0.1)',
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Ionicons name="bug-outline" size={16} color="#FFFFFF" />
+                    <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>
+                      Error Logs
+                    </Text>
+                  </View>
+                  <Text style={{ color: errorLogs.length > 0 ? '#FF453A' : THEME.colors.textTertiary, fontSize: 12, fontWeight: '600' }}>
+                    {errorLogs.length}
+                  </Text>
+                </TouchableOpacity>
               </View>
             </View>
 
@@ -398,6 +448,75 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
           </ScrollView>
         </View>
       )}
+
+      {/* Error Logs Modal */}
+      <Modal
+        visible={logsModalVisible}
+        animationType="slide"
+        onRequestClose={() => setLogsModalVisible(false)}
+      >
+        <View style={[styles.container, { paddingTop: topInset + 10 }]}>
+          <View style={styles.header}>
+            <Text style={styles.headerTitle}>Error Logs ({errorLogs.length})</Text>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              {errorLogs.length > 0 && (
+                <>
+                  <TouchableOpacity
+                    onPress={handleShareLogs}
+                    style={[styles.doneButton, { backgroundColor: 'rgba(255,255,255,0.12)' }]}
+                  >
+                    <Text style={[styles.doneButtonText, { color: '#FFFFFF' }]}>Share</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={handleClearLogs}
+                    style={[styles.doneButton, { backgroundColor: 'rgba(255,69,58,0.2)' }]}
+                  >
+                    <Text style={[styles.doneButtonText, { color: '#FF453A' }]}>Clear</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+              <TouchableOpacity onPress={() => setLogsModalVisible(false)} style={styles.doneButton}>
+                <Text style={styles.doneButtonText}>{t('done')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
+            {errorLogs.length === 0 ? (
+              <Text style={{ color: THEME.colors.textSecondary, textAlign: 'center', marginTop: 40 }}>
+                No errors logged yet.
+              </Text>
+            ) : (
+              errorLogs.map((entry) => (
+                <View
+                  key={entry.id}
+                  style={{
+                    padding: 12,
+                    borderRadius: 12,
+                    backgroundColor: 'rgba(255,255,255,0.05)',
+                    borderWidth: 1,
+                    borderColor: 'rgba(255,69,58,0.25)',
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
+                    <Text style={{ color: '#FF453A', fontSize: 12, fontWeight: '700' }}>{entry.tag}</Text>
+                    <Text style={{ color: THEME.colors.textTertiary, fontSize: 11 }}>
+                      {new Date(entry.timestamp).toLocaleTimeString()}
+                    </Text>
+                  </View>
+                  <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }} selectable>
+                    {entry.message}
+                  </Text>
+                  {entry.details ? (
+                    <Text style={{ color: THEME.colors.textSecondary, fontSize: 11, marginTop: 4 }} selectable>
+                      {entry.details}
+                    </Text>
+                  ) : null}
+                </View>
+              ))
+            )}
+          </ScrollView>
+        </View>
+      </Modal>
     </Modal>
   );
 };

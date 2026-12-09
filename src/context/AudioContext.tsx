@@ -12,6 +12,7 @@ import type { AudioPlayer } from 'expo-audio';
 import { Track, RepeatMode } from '../types/music';
 import { shuffleArray } from '../utils/helpers';
 import { useLibrary } from './LibraryContext';
+import { logError } from '../services/errorLogger';
 
 // ──────────────────────────── TYPES ────────────────────────────
 
@@ -282,6 +283,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         setIsPlaying(true);
       } catch (error) {
         console.error('Error loading track:', error);
+        logError('Audio.loadTrack', error, `id=${track.id} uri=${track.uri}`);
         setIsLoading(false);
         setIsPlaying(false);
       }

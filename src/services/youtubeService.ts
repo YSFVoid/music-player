@@ -1,6 +1,7 @@
 import { YouTubeSearchResult, Track } from '../types/music';
 import { saveAudioFile, saveArtworkFile } from './fileManager';
 import { saveTrack } from './storageService';
+import { logError } from './errorLogger';
 
 /**
  * Detects if input is a YouTube URL and extracts the 11-character video ID
@@ -240,6 +241,7 @@ export async function getAudioStreamWithHeaders(
       }
     } catch (error) {
       console.warn(`Innertube ${client.name} failed:`, error);
+      logError(`YouTube.${client.name}`, error, `videoId=${videoId}`);
     }
   }
 

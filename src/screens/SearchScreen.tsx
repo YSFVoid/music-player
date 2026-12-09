@@ -10,6 +10,7 @@ import { YouTubeSearchResult, Track } from '../types/music';
 import { useAudio } from '../context/AudioContext';
 import { useLibrary } from '../context/LibraryContext';
 import { useSettings } from '../context/SettingsContext';
+import { logError } from '../services/errorLogger';
 
 export const SearchScreen: React.FC = () => {
   const { playTrack } = useAudio();
@@ -84,8 +85,9 @@ export const SearchScreen: React.FC = () => {
       };
 
       playTrack(previewTrack);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Preview failed:', error);
+      logError('Search.preview', error, `id=${item.id}`);
       showToast('Preview unavailable');
     }
   };
@@ -112,6 +114,7 @@ export const SearchScreen: React.FC = () => {
       }
     } catch (error: any) {
       console.error('Download failed:', error);
+      logError('Search.download', error, `id=${item.id} title=${item.title}`);
       setDownloadingItems(prev => {
         const next = { ...prev };
         delete next[item.id];

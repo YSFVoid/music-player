@@ -1,5 +1,6 @@
 import { Paths, Directory, File } from 'expo-file-system';
 import * as LegacyFileSystem from 'expo-file-system/legacy';
+import { logError } from './errorLogger';
 
 export const audioDirectory = new Directory(Paths.document, 'audio');
 export const artworkDirectory = new Directory(Paths.document, 'artwork');
@@ -53,14 +54,20 @@ export async function saveAudioFile(
     throw new Error(`HTTP ${result?.status ?? 'unknown'} from legacy downloader`);
   } catch (legacyErr: any) {
     console.warn('Legacy downloadAsync failed, trying File.downloadFileAsync:', legacyErr?.message);
+    logError('FileManager.legacyDownload', legacyErr, `url=${remoteUrl.slice(0, 120)} dest=${destFile.uri}`);
   }
 
   // 2. Fallback: New Expo File.downloadFileAsync
-  const downloaded = await File.downloadFileAsync(remoteUrl, destFile, {
-    idempotent: true,
-    ...(headers ? { headers } : {}),
-  });
-  return downloaded.uri;
+  try {
+    const downloaded = await File.downloadFileAsync(remoteUrl, destFile, {
+      idempotent: true,
+      ...(headers ? { headers } : {}),
+    });
+    return downloaded.uri;
+  } catch (newErr: any) {
+    logError('FileManager.downloadFileAsync', newErr, `dest=${destFile.uri}`);
+    throw newErr;
+  }
 }
 
 /**
