@@ -1,4 +1,5 @@
 import { Paths, Directory, File } from 'expo-file-system';
+import * as LegacyFileSystem from 'expo-file-system/legacy';
 
 export const audioDirectory = new Directory(Paths.document, 'audio');
 export const artworkDirectory = new Directory(Paths.document, 'artwork');
@@ -32,27 +33,34 @@ export async function saveAudioFile(
   const cleanName = `${Date.now()}_${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
   const destFile = new File(audioDirectory, cleanName);
 
+  // 1. Primary: Legacy createDownloadResumable (battle-tested on iOS + real byte progress)
   try {
-    const downloaded = await File.downloadFileAsync(remoteUrl, destFile, {
-      idempotent: true,
-      ...(headers ? { headers } : {}),
-    });
-    return downloaded.uri;
-  } catch (downloadErr) {
-    console.warn('File.downloadFileAsync failed, trying fetch fallback:', downloadErr);
-    const res = await fetch(remoteUrl, headers ? { headers } : undefined);
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} while downloading audio`);
+    const downloadResumable = LegacyFileSystem.createDownloadResumable(
+      remoteUrl,
+      destFile.uri,
+      headers ? { headers } : {},
+      (progressData) => {
+        if (progressData.totalBytesExpectedToWrite > 0 && onProgress) {
+          const ratio = progressData.totalBytesWritten / progressData.totalBytesExpectedToWrite;
+          onProgress(0.5 + ratio * 0.35);
+        }
+      }
+    );
+    const result = await downloadResumable.downloadAsync();
+    if (result && result.status >= 200 && result.status < 300) {
+      return result.uri;
     }
-    const buf = await res.arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    if (bytes.length === 0) {
-      throw new Error('Downloaded audio file is empty');
-    }
-    destFile.create({ overwrite: true, intermediates: true });
-    destFile.write(bytes);
-    return destFile.uri;
+    throw new Error(`HTTP ${result?.status ?? 'unknown'} from legacy downloader`);
+  } catch (legacyErr: any) {
+    console.warn('Legacy downloadAsync failed, trying File.downloadFileAsync:', legacyErr?.message);
   }
+
+  // 2. Fallback: New Expo File.downloadFileAsync
+  const downloaded = await File.downloadFileAsync(remoteUrl, destFile, {
+    idempotent: true,
+    ...(headers ? { headers } : {}),
+  });
+  return downloaded.uri;
 }
 
 /**

@@ -195,10 +195,10 @@ const PLAYER_CLIENTS = [
  * Gets the direct audio stream URL for a YouTube video using Innertube player clients
  * (audio/mp4 .m4a, natively supported by iOS AVPlayer / expo-audio) with Invidious fallback.
  */
-export async function getAudioStreamUrl(
+export async function getAudioStreamWithHeaders(
   videoId: string,
   onProgress?: (progress: number) => void
-): Promise<string | null> {
+): Promise<{ url: string; userAgent?: string } | null> {
   onProgress?.(0.15);
 
   // 1. Direct YouTube Innertube player extraction (fastest, no 3rd party API key)
@@ -227,7 +227,7 @@ export async function getAudioStreamUrl(
 
       if (mp4Audio.length > 0) {
         onProgress?.(0.45);
-        return mp4Audio[0].url;
+        return { url: mp4Audio[0].url, userAgent: client.userAgent };
       }
 
       // Secondary fallback: muxed format with audio+video mp4
@@ -236,7 +236,7 @@ export async function getAudioStreamUrl(
       );
       if (muxed.length > 0) {
         onProgress?.(0.45);
-        return muxed[0].url;
+        return { url: muxed[0].url, userAgent: client.userAgent };
       }
     } catch (error) {
       console.warn(`Innertube ${client.name} failed:`, error);
@@ -263,12 +263,20 @@ export async function getAudioStreamUrl(
         .sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0));
       if (mp4Audio.length > 0) {
         onProgress?.(0.45);
-        return mp4Audio[0].url;
+        return { url: mp4Audio[0].url };
       }
     } catch {}
   }
 
   return null;
+}
+
+export async function getAudioStreamUrl(
+  videoId: string,
+  onProgress?: (progress: number) => void
+): Promise<string | null> {
+  const resolved = await getAudioStreamWithHeaders(videoId, onProgress);
+  return resolved?.url ?? null;
 }
 
 /**
@@ -279,52 +287,49 @@ export async function downloadYouTubeAudio(
   metadata: YouTubeSearchResult,
   onProgress?: (progress: number) => void
 ): Promise<Track | null> {
-  try {
-    const downloadUrl = await getAudioStreamUrl(videoId, onProgress);
-    if (!downloadUrl) {
-      throw new Error('Could not resolve audio stream for this video');
-    }
-
-    const cleanTitle =
-      metadata.title.replace(/[^a-zA-Z0-9 ._-]/g, '').trim().substring(0, 60) || videoId;
-
-    onProgress?.(0.6);
-    // Download audio file to sandboxed document storage (.m4a AAC)
-    const audioUri = await saveAudioFile(downloadUrl, `${cleanTitle}.m4a`, onProgress, {
-      'User-Agent':
-        'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
-    });
-
-    onProgress?.(0.85);
-    // Download high-resolution cover artwork
-    let artworkUri: string | undefined;
-    const thumbUrl = metadata.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-    if (thumbUrl) {
-      artworkUri = await saveArtworkFile(thumbUrl, cleanTitle);
-    }
-
-    onProgress?.(1.0);
-    const track: Track = {
-      id: `yt_${videoId}_${Date.now()}`,
-      title: metadata.title,
-      artist: metadata.artist,
-      duration: metadata.duration || 0,
-      uri: audioUri,
-      artworkUri,
-      artwork: artworkUri,
-      source: 'youtube',
-      youtubeId: videoId,
-      addedAt: Date.now(),
-      isFavorite: false,
-      isDownloaded: true,
-    };
-
-    await saveTrack(track);
-    return track;
-  } catch (error) {
-    console.error('Failed to download YouTube audio:', error);
-    return null;
+  const resolved = await getAudioStreamWithHeaders(videoId, onProgress);
+  if (!resolved) {
+    throw new Error('Could not resolve audio stream for this video');
   }
+
+  const cleanTitle =
+    metadata.title.replace(/[^a-zA-Z0-9 ._-]/g, '').trim().substring(0, 60) || videoId;
+
+  onProgress?.(0.5);
+  // Download audio file to sandboxed document storage (.m4a AAC)
+  const audioUri = await saveAudioFile(
+    resolved.url,
+    `${cleanTitle}.m4a`,
+    onProgress,
+    resolved.userAgent ? { 'User-Agent': resolved.userAgent } : undefined
+  );
+
+  onProgress?.(0.88);
+  // Download high-resolution cover artwork
+  let artworkUri: string | undefined;
+  const thumbUrl = metadata.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  if (thumbUrl) {
+    artworkUri = await saveArtworkFile(thumbUrl, cleanTitle);
+  }
+
+  onProgress?.(1.0);
+  const track: Track = {
+    id: `yt_${videoId}_${Date.now()}`,
+    title: metadata.title,
+    artist: metadata.artist,
+    duration: metadata.duration || 0,
+    uri: audioUri,
+    artworkUri,
+    artwork: artworkUri,
+    source: 'youtube',
+    youtubeId: videoId,
+    addedAt: Date.now(),
+    isFavorite: false,
+    isDownloaded: true,
+  };
+
+  await saveTrack(track);
+  return track;
 }
 
 /**
@@ -339,11 +344,16 @@ export async function batchDownload(
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const track = await downloadYouTubeAudio(
-      item.id,
-      item,
-      (progress) => onItemProgress?.(i, progress)
-    );
+    let track: Track | null = null;
+    try {
+      track = await downloadYouTubeAudio(
+        item.id,
+        item,
+        (progress) => onItemProgress?.(i, progress)
+      );
+    } catch (e) {
+      console.warn('Batch item failed:', item.id, e);
+    }
     onItemComplete?.(i, track);
     if (track) {
       downloadedTracks.push(track);
