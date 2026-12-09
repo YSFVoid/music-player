@@ -290,7 +290,10 @@ export async function downloadYouTubeAudio(
 
     onProgress?.(0.6);
     // Download audio file to sandboxed document storage (.m4a AAC)
-    const audioUri = await saveAudioFile(downloadUrl, `${cleanTitle}.m4a`, onProgress);
+    const audioUri = await saveAudioFile(downloadUrl, `${cleanTitle}.m4a`, onProgress, {
+      'User-Agent':
+        'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    });
 
     onProgress?.(0.85);
     // Download high-resolution cover artwork

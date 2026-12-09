@@ -110,14 +110,14 @@ export const SearchScreen: React.FC = () => {
       } else {
         showToast('Download failed');
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Download failed:', error);
       setDownloadingItems(prev => {
         const next = { ...prev };
         delete next[item.id];
         return next;
       });
-      showToast('Download failed');
+      showToast(error?.message ? `Download failed: ${error.message}` : 'Download failed');
     }
   };
 

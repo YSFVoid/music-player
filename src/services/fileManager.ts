@@ -9,10 +9,10 @@ export const artworkDirectory = new Directory(Paths.document, 'artwork');
 export async function initStorageDirectories(): Promise<void> {
   try {
     if (!audioDirectory.exists) {
-      audioDirectory.create({ idempotent: true });
+      audioDirectory.create({ idempotent: true, intermediates: true });
     }
     if (!artworkDirectory.exists) {
-      artworkDirectory.create({ idempotent: true });
+      artworkDirectory.create({ idempotent: true, intermediates: true });
     }
   } catch (error) {
     console.error('Error initializing storage directories:', error);
@@ -25,14 +25,34 @@ export async function initStorageDirectories(): Promise<void> {
 export async function saveAudioFile(
   remoteUrl: string,
   filename: string,
-  onProgress?: (progress: number) => void
+  onProgress?: (progress: number) => void,
+  headers?: Record<string, string>
 ): Promise<string> {
   await initStorageDirectories();
   const cleanName = `${Date.now()}_${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
   const destFile = new File(audioDirectory, cleanName);
 
-  const downloaded = await File.downloadFileAsync(remoteUrl, destFile, { idempotent: true });
-  return downloaded.uri;
+  try {
+    const downloaded = await File.downloadFileAsync(remoteUrl, destFile, {
+      idempotent: true,
+      ...(headers ? { headers } : {}),
+    });
+    return downloaded.uri;
+  } catch (downloadErr) {
+    console.warn('File.downloadFileAsync failed, trying fetch fallback:', downloadErr);
+    const res = await fetch(remoteUrl, headers ? { headers } : undefined);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} while downloading audio`);
+    }
+    const buf = await res.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    if (bytes.length === 0) {
+      throw new Error('Downloaded audio file is empty');
+    }
+    destFile.create({ overwrite: true, intermediates: true });
+    destFile.write(bytes);
+    return destFile.uri;
+  }
 }
 
 /**
